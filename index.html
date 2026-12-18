@@ -604,7 +604,7 @@ body.dark .qbox{color:var(--ink);}
    Family Meal Planner — rebuild
    Single file. Data in localStorage. API key entered by user.
    ═══════════════════════════════════════════════════════════ */
-var VERSION = "44";
+var VERSION = "45";
 var STORE_KEY = "fmp2";
 var MODEL = "claude-sonnet-4-6";
 
@@ -1102,7 +1102,7 @@ function setShopRange(from, to){
   if(from && isDateKey(from)) S.shopFrom = from;
   if(to && isDateKey(to)) S.shopTo = to;
   if(S.shopTo < S.shopFrom) S.shopTo = S.shopFrom;
-  rebuildShopFromPlan(); save(); renderShop();
+  rebuildShopFromPlan(); save(); renderShop(); updateBadge();
 }
 function shopRangePreset(p){
   var t = new Date(); t.setHours(0,0,0,0);
@@ -1116,7 +1116,17 @@ function shopRangePreset(p){
   }
   setShopRange(ymd(a), ymd(b));
 }
+/* Loop 22 (45): the pill used to show the planner's week on every tab,
+   so the Shop tab could say "Last week" while the list was built for
+   this week. On the Shop tab it now shows the shopping range. */
 function updateBadge(){
+  var shopTab = document.getElementById("v-shop");
+  if(shopTab && !shopTab.hidden){
+    var r = shopRange();
+    document.getElementById("wk-badge").textContent =
+      "Shopping · " + fmtDate(fromYmd(r.from)) + "–" + fmtDate(fromYmd(r.to));
+    return;
+  }
   var a = weekStartDate(), b = new Date(a); b.setDate(b.getDate()+6);
   var lbl = S.weekOffset===0 ? "This week" : S.weekOffset===1 ? "Next week"
           : S.weekOffset===-1 ? "Last week" : fmtDate(a);
@@ -1151,6 +1161,7 @@ function goTab(name){
   if(name === "recipes") renderRecipes();
   if(name === "shop") renderShop();
   if(name === "settings") renderSettings();
+  updateBadge();
 }
 
 /* ── planner ──────────────────────────────────────────────── */
