@@ -520,6 +520,15 @@ body.dark .qbox{color:var(--ink);}
     <div class="hint" id="manual-hint" style="margin-top:9px"></div>
   </div>
 
+  <div class="sec-hd">Plan from Claude</div>
+  <div class="card">
+    <div class="hint">The app checks for a new plan each time it opens with signal. If a plan came as a
+      file instead, save it to iCloud and import it here. Nothing changes until you tap OK.</div>
+    <button class="btn wide ghost sm" style="margin-top:11px" onclick="document.getElementById('plan-in').click()">Import plan</button>
+    <input type="file" id="plan-in" accept=".json,application/json" hidden onchange="importPlan(event)">
+    <div class="hint" id="plan-state" style="margin-top:9px">—</div>
+  </div>
+
   <div class="sec-hd">Appearance</div>
   <div class="card">
     <div class="chips" id="theme-chips"></div>
@@ -617,7 +626,7 @@ body.dark .qbox{color:var(--ink);}
    Family Meal Planner — rebuild
    Single file. Data in localStorage. API key entered by user.
    ═══════════════════════════════════════════════════════════ */
-var VERSION = "46";
+var VERSION = "47";
 var STORE_KEY = "fmp2";
 var MODEL = "claude-sonnet-4-6";
 
@@ -909,7 +918,8 @@ function blankState(){
     dayIdx:0, weekOffset:0, apiKey:"",
     shopFrom:"", shopTo:"",
     theme:"pine", mode:"auto",
-    manualInput:true
+    manualInput:true,
+    appliedPlans:[]
   };
 }
 var openSlots = new Set();
@@ -5493,6 +5503,7 @@ function renderSettings(){
     ? "Key saved on this device."
     : "No key yet — the planner works without one, but Claude suggestions and cookbook scanning won't.";
   document.getElementById("ver").textContent = "Build " + VERSION;
+  renderPlanState();
   [].forEach.call(document.getElementById("manual-seg").children, function(b){
     b.className = "seg-b" + (b.getAttribute("data-v") === (lite() ? "off" : "on") ? " on" : "");
   });
@@ -5599,10 +5610,14 @@ function importData(ev){
       }
       var key = S.apiKey;
       var myId = S.deviceId, myName = S.deviceName, myLog = S.exportLog;
+      var myPlans = S.appliedPlans || [];
       S = blankState();
       S.deviceId = myId; S.deviceName = myName; S.exportLog = myLog || [];
       Object.keys(blankState()).forEach(k => { if(d[k] !== undefined) S[k] = d[k]; });
       S.apiKey = key;
+      /* Build 47: plans already offered here stay offered, so an older
+         backup can't make an old plan ask again. */
+      (myPlans || []).forEach(function(p){ if(!planWasSeen(p.id)) (S.appliedPlans = S.appliedPlans || []).push(p); });
       if(!S.stores || !S.stores.length){
         S.stores = [{id:"default", name:"My shop", aisles:defaultAisles()}];
         S.activeStore = "default";
@@ -5642,6 +5657,223 @@ function wipeAll(){
   S.apiKey = keep.apiKey; S.theme = keep.theme; S.mode = keep.mode;
   openSlots.clear(); currentMember = null;
   save(); applyTheme(); goTab("plan"); toast("Everything erased");
+}
+
+/* ═══ PLAN FILE FROM CLAUDE (build 47, direction step 4) ══════
+   The planning skill writes plan/weekplan.json. The app brings it
+   in two ways: a check when the app opens with signal, and Import
+   plan in Settings (the iCloud backup route). Ripley's rules:
+   - Plan only: the file names meals; the app builds the list.
+   - A file replaces its own days and slots, nothing else. Typed
+     rows, cupboard rows and ticks are kept (the rebuild does that).
+   - Each file is applied once, by its id. Yes or No, it is not
+     asked about again on this phone.
+   - Nothing changes without a Yes, and the box says exactly what
+     will be replaced first.
+   - A dish that is not in Recipes and has no full copy in the file
+     is left out, and the box names it.
+   - Days already passed are left as they were. Today counts.
+   ═════════════════════════════════════════════════════════ */
+var PLAN_URL = "plan/weekplan.json";
+var planCheckBusy = false;
+
+function planWasSeen(id){
+  return (S.appliedPlans || []).some(function(p){ return p.id === id; });
+}
+function notePlan(id, result){
+  S.appliedPlans = (S.appliedPlans || []).filter(function(p){ return p.id !== id; });
+  S.appliedPlans.unshift({id:id, at:Date.now(), result:result});
+  S.appliedPlans = S.appliedPlans.slice(0, 30);
+}
+function looksLikePlan(d){
+  return d && typeof d === "object" && d.kind === "fmp-plan" && d.format === 1
+      && typeof d.id === "string" && d.id && Array.isArray(d.meals);
+}
+function titleKey(t){ return String(t || "").toLowerCase().replace(/\s+/g, " ").trim(); }
+function shortDay(key){ return weekdayOf(key).slice(0,3) + " " + fmtKey(key); }
+function findRecipeFor(dish, fresh){
+  if(dish.recipeId){
+    var byId = S.recipes.find(function(r){ return r.id === dish.recipeId; });
+    if(byId) return byId;
+  }
+  var t = titleKey(String(dish.recipe || dish.title || ""));
+  if(!t) return null;
+  return S.recipes.find(function(r){ return titleKey(r.title) === t; })
+      || fresh.find(function(r){ return titleKey(r.title) === t; }) || null;
+}
+
+/* Work out what a file would do, without changing anything. */
+function planPreview(d){
+  var today = ymd(new Date());
+  var fresh = [];                       // new recipes the file carries
+  (d.newRecipes || []).forEach(function(n){
+    if(!n || !n.title) return;
+    var t = titleKey(String(n.title));
+    if(S.recipes.some(function(r){ return titleKey(r.title) === t; })) return;
+    if(fresh.some(function(r){ return titleKey(r.title) === t; })) return;
+    fresh.push({id:uid(), title:String(n.title),
+      serves:parseInt(n.serves) || 4,
+      category:RECIPE_CATS.includes(n.category) ? n.category : "General eating",
+      prepMins:parseInt(n.prepMins) || null, cookMins:parseInt(n.cookMins) || null,
+      ingredients:(n.ingredients || []).map(parseIngredient).filter(function(g){ return g.name; }),
+      steps:(n.steps || []).map(function(s){ return String(s).trim(); }).filter(Boolean),
+      notes:n.notes ? String(n.notes) : "", photo:"", hasPhoto:false,
+      source:"Claude", link:"", aiWritten:true});
+  });
+  var out = {cells:[], past:[], missing:[], badSlot:[], replaced:[], fresh:fresh, usedFresh:{}};
+  var seenPast = {};
+  d.meals.forEach(function(m){
+    if(!m || !isDateKey(m.date)) return;
+    var slot = String(m.slot || "");
+    if(!ALL_SLOTS.includes(slot)){ out.badSlot.push(shortDay(m.date) + " " + (slot || "(no meal name)")); return; }
+    if(m.date < today){
+      if(!seenPast[m.date]){ seenPast[m.date] = 1; out.past.push(m.date); }
+      return;
+    }
+    var items = [];
+    (m.dishes || []).forEach(function(dish){
+      if(!dish) return;
+      var r = findRecipeFor(dish, fresh);
+      if(!r){ out.missing.push((dish.recipe || dish.title || "Unnamed dish") + " (" + shortDay(m.date) + ")"); return; }
+      if(items.some(function(i){ return i.recipeId === r.id; })) return;
+      if(fresh.indexOf(r) >= 0) out.usedFresh[r.id] = true;
+      var it = {itemId:uid(), course:COURSES.includes(dish.course) ? dish.course : courseOf(r),
+                recipeId:r.id, title:r.title, source:r.source || "Saved recipe", link:r.link || ""};
+      var p = parseInt(dish.portions);
+      if(p > 0) it.portions = p;
+      items.push(it);
+    });
+    var had = (S.plan[m.date] && S.plan[m.date][slot]) ? liveItems(S.plan[m.date][slot]) : [];
+    var newIds = items.map(function(i){ return i.recipeId; }).sort().join(",");
+    var oldIds = had.map(function(i){ return i.recipeId; }).sort().join(",");
+    if(had.length && newIds !== oldIds){
+      out.replaced.push(shortDay(m.date) + " " + slot + ": " + had.map(function(i){ return i.title; }).join(", "));
+    }
+    out.cells.push({date:m.date, slot:slot, items:items});
+  });
+  out.past.sort();
+  var keys = out.cells.map(function(c){ return c.date; }).sort();
+  var from = (isDateKey(d.from) && d.from > today) ? d.from : (keys[0] && keys[0] > today ? keys[0] : today);
+  var to = isDateKey(d.to) ? d.to : keys[keys.length - 1];
+  if(keys.length && (!to || to < keys[keys.length - 1])) to = keys[keys.length - 1];
+  out.from = from; out.to = (to && to >= from) ? to : from;
+  out.dishes = out.cells.reduce(function(n, c){ return n + c.items.length; }, 0);
+  return out;
+}
+function planMessage(d, pv){
+  var L = [];
+  L.push("New plan from Claude" + (isDateKey(d.from) && isDateKey(d.to)
+    ? ": " + shortDay(d.from) + " \u2013 " + shortDay(d.to) : ""));
+  L.push(pv.cells.length + (pv.cells.length === 1 ? " meal" : " meals") + ", "
+    + pv.dishes + (pv.dishes === 1 ? " dish" : " dishes") + " will go in.");
+  if(pv.replaced.length){ L.push(""); L.push("This replaces what you have on:"); pv.replaced.forEach(function(x){ L.push("\u2022 " + x); }); }
+  if(pv.past.length){ L.push(""); L.push("Already passed, left as they were:"); L.push("\u2022 " + pv.past.map(shortDay).join(", ")); }
+  if(pv.missing.length){ L.push(""); L.push("Not in your recipes, left out (nothing for them goes on the list):"); pv.missing.forEach(function(x){ L.push("\u2022 " + x); }); }
+  if(pv.badSlot.length){ L.push(""); L.push("Meal names the app doesn't know, left out:"); pv.badSlot.forEach(function(x){ L.push("\u2022 " + x); }); }
+  var nf = Object.keys(pv.usedFresh).length;
+  if(nf){ L.push(""); L.push(nf + " new " + (nf === 1 ? "recipe" : "recipes") + " will be saved to Recipes, marked from Claude."); }
+  L.push("");
+  L.push("The shopping list will be rebuilt for " + shortDay(pv.from) + " \u2013 " + shortDay(pv.to)
+    + ". Typed items, cupboard items and ticks are kept.");
+  L.push("");
+  L.push("Apply this plan? If you tap Cancel, nothing changes and this plan won't be offered again.");
+  return L.join("\n");
+}
+function applyPlanFile(d, pv){
+  pv.fresh.forEach(function(r){
+    if(!pv.usedFresh[r.id]) return;
+    S.recipes.push(r);
+    (r.ingredients || []).forEach(function(g){ learnFood(g.name, {use:"recipe"}); });
+  });
+  pv.cells.forEach(function(c){
+    var cell = ensureCell(c.date, c.slot);
+    delete cell.chosen; delete cell.addedIds;
+    cell.items = c.items;
+  });
+  pv.cells.forEach(function(c){
+    c.items.forEach(function(it){
+      var r = S.recipes.find(function(x){ return x.id === it.recipeId; });
+      if(r) r.lastUsed = Date.now();
+    });
+  });
+  S.shopFrom = pv.from; S.shopTo = pv.to;
+  notePlan(d.id, "applied");
+  rebuildShopFromPlan();
+  save();
+  refreshFoodOptions();
+  showPlanDay(pv.cells.map(function(c){ return c.date; }).sort()[0]);
+  updateBadge();
+  goTab("plan");
+  renderSettings();
+}
+/* Open the planner on the first day the plan changed, not wherever it
+   was left, so the new plan is what you see after tapping OK. */
+function showPlanDay(key){
+  if(!isDateKey(key)) return;
+  S.weekOffset = 0;
+  var diff = Math.round((fromYmd(key) - weekStartDate()) / 864e5);
+  S.weekOffset = Math.floor(diff / 7);
+  S.dayIdx = diff - S.weekOffset * 7;
+  S.planView = "day";
+}
+/* via: "fetch" (app opened) or "import" (Settings). */
+function offerPlan(d, via){
+  if(!looksLikePlan(d)){
+    toast(via === "import" ? "That file isn't a plan from Claude" : "Found a new plan file but couldn't read it");
+    return;
+  }
+  if(planWasSeen(d.id)){
+    if(via === "import") toast("This plan has already been offered on this phone \u2014 nothing changed");
+    return;
+  }
+  var pv = planPreview(d);
+  if(!pv.cells.length){
+    notePlan(d.id, "nothing");
+    save(); renderSettings();
+    toast("New plan from Claude had nothing to apply" + (pv.past.length ? " \u2014 its days have passed" : ""));
+    return;
+  }
+  if(confirm(planMessage(d, pv))){
+    applyPlanFile(d, pv);
+    toast("Plan applied \u2014 shopping list rebuilt");
+  } else {
+    notePlan(d.id, "declined");
+    save(); renderSettings();
+    toast("Plan not applied \u2014 nothing changed");
+  }
+}
+function checkPlanFile(){
+  if(planCheckBusy || !window.fetch) return;
+  if(navigator.onLine === false) return;
+  planCheckBusy = true;
+  fetch(PLAN_URL, {cache:"no-store"}).then(function(r){
+    if(!r.ok) return null;
+    return r.text();
+  }).then(function(txt){
+    if(txt === null || txt === undefined) return;
+    var d;
+    try{ d = JSON.parse(txt); }catch(e){ toast("Found a new plan file but couldn't read it"); return; }
+    offerPlan(d, "fetch");
+  }).catch(function(){ /* offline or no file: nothing to do */ })
+    .then(function(){ planCheckBusy = false; });
+}
+function importPlan(ev){
+  var f = ev.target.files[0]; if(!f) return;
+  var rd = new FileReader();
+  rd.onload = function(e){
+    var d;
+    try{ d = JSON.parse(e.target.result); }catch(err){ toast("That file isn't a plan from Claude"); return; }
+    offerPlan(d, "import");
+  };
+  rd.readAsText(f); ev.target.value = "";
+}
+function renderPlanState(){
+  var el = document.getElementById("plan-state"); if(!el) return;
+  var p = (S.appliedPlans || [])[0];
+  if(!p){ el.textContent = "No plan from Claude yet."; return; }
+  var what = p.result === "applied" ? "applied" : p.result === "declined" ? "not applied (you tapped Cancel)" : "nothing to apply";
+  el.textContent = "Last plan: " + p.id + " \u2014 " + what + ", "
+    + new Date(p.at).toLocaleString("en-GB", {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) + ".";
 }
 
 /* ═══ INIT ═════════════════════════════════════════════════ */
@@ -5690,6 +5922,12 @@ function wipeAll(){
     if("serviceWorker" in navigator){
       navigator.serviceWorker.register("sw.js").catch(() => {});
     }
+    /* Build 47: look for a new plan from Claude now, and whenever the
+       app comes back to the front. Silent when offline or no file. */
+    setTimeout(checkPlanFile, 600);
+    document.addEventListener("visibilitychange", function(){
+      if(document.visibilityState === "visible") checkPlanFile();
+    });
   }catch(e){
     /* Safari omits the message from e.stack, so show it separately —
        otherwise this screen is just line numbers and no reason. */

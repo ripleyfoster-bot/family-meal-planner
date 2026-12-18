@@ -1,4 +1,4 @@
-const CACHE = 'fmp-v46';
+const CACHE = 'fmp-v47';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./','./index.html'])).then(() => self.skipWaiting()));
 });
@@ -8,6 +8,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   if (e.request.url.indexOf('api.anthropic.com') !== -1) return;
+  if (e.request.url.indexOf('/plan/') !== -1) return;   // build 47: plan file always fresh
   e.respondWith(fetch(e.request).then(r => {
     const copy = r.clone();
     caches.open(CACHE).then(c => c.put(e.request, copy));
