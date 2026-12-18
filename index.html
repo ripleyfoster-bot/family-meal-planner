@@ -176,6 +176,8 @@ body.store .shop-row .nm{font-size:16px;}
 body.store .chk{width:30px;height:30px;font-size:16px;}
 body.store .shop-row.bought{display:none;}
 body.store .tabbar{display:none;}
+/* Build 46: Manual input off hides, never deletes. */
+body.lite .mo{display:none !important;}
 .storebar{display:flex;align-items:center;gap:10px;background:var(--accent);color:var(--accent-ink);
   padding:9px 14px;font-size:13px;flex-shrink:0;filter:brightness(.85);}
 .storebar[hidden]{display:none;}   /* author display:flex was beating the hidden attribute (build 39) */
@@ -390,7 +392,7 @@ body.dark .qbox{color:var(--ink);}
   </div>
   </div>
   <div id="recipe-groups"></div>
-  <div class="card" style="margin-top:14px">
+  <div class="card mo" style="margin-top:14px">
     <div class="hint">Each recipe carries the meals it suits, so a pasta bake stops turning up at breakfast.
       Existing ones are guessed from the recipe — Claude can go through them properly in one pass.</div>
     <button class="btn wide ghost sm" id="tag-btn" style="margin-top:10px" onclick="tagAllRecipes()">Tag my recipes with Claude</button>
@@ -409,7 +411,7 @@ body.dark .qbox{color:var(--ink);}
     <div class="chip" onclick="setShopView('receipt',this)">Receipt</div>
     <div class="chip" onclick="setShopView('costs',this)">Meal costs</div>
     <div class="chip" onclick="setShopView('prices',this)">Prices</div>
-    <div class="chip" onclick="setShopView('foods',this)">Foods</div>
+    <div class="chip mo" onclick="setShopView('foods',this)">Foods</div>
   </div>
 
   <div id="shop-list-view">
@@ -446,11 +448,12 @@ body.dark .qbox{color:var(--ink);}
   <div id="shop-layout-view" hidden>
     <div class="sec-hd">Which shop</div>
     <div class="chips" id="store-chips" style="margin-bottom:9px"></div>
-    <div class="row tight">
+    <div class="row tight mo">
       <input type="text" id="store-new" placeholder="Add a shop — e.g. Morrisons" autocomplete="off"
              onkeydown="if(event.key==='Enter')addStore()">
       <button class="btn sm" style="flex:0 0 auto" onclick="addStore()">Add</button>
     </div>
+    <div class="mo">
     <div class="sec-hd">Aisle order</div>
     <div class="hint" style="margin-bottom:9px">Put these in the order you walk round.
       Your list sorts to match, and each shop keeps its own order.</div>
@@ -461,6 +464,7 @@ body.dark .qbox{color:var(--ink);}
       <button class="btn sm" style="flex:0 0 auto" onclick="addAisle()">Add</button>
     </div>
     <button class="btn wide danger sm" style="margin-top:14px" onclick="delStore()">Remove this shop</button>
+    </div>
   </div>
 
   <div id="shop-costs-view" hidden>
@@ -505,6 +509,15 @@ body.dark .qbox{color:var(--ink);}
       and tap <b>Read this page</b> to rebuild the recipe from it.</div>
     <div class="card flush" id="recover-grid" style="margin:11px 0 0"></div>
     <button class="btn wide sm" style="margin-top:11px" onclick="recoverAll()">Restore them all</button>
+  </div>
+
+  <div class="sec-hd">Manual input</div>
+  <div class="card">
+    <div class="seg" id="manual-seg" style="margin-bottom:0">
+      <button class="seg-b" data-v="on" onclick="setManualInput(true)">On</button>
+      <button class="seg-b" data-v="off" onclick="setManualInput(false)">Off</button>
+    </div>
+    <div class="hint" id="manual-hint" style="margin-top:9px"></div>
   </div>
 
   <div class="sec-hd">Appearance</div>
@@ -591,7 +604,7 @@ body.dark .qbox{color:var(--ink);}
 
 <div class="tabbar">
   <div class="tab active" data-v="plan" onclick="goTab('plan')"><span class="ti">📅</span>Plan</div>
-  <div class="tab" data-v="house" onclick="goTab('house')"><span class="ti">🏠</span>Household</div>
+  <div class="tab mo" data-v="house" onclick="goTab('house')"><span class="ti">🏠</span>Household</div>
   <div class="tab" data-v="recipes" onclick="goTab('recipes')"><span class="ti">📖</span>Recipes</div>
   <div class="tab" data-v="shop" onclick="goTab('shop')"><span class="ti">🛒</span>Shop</div>
   <div class="tab" data-v="settings" onclick="goTab('settings')"><span class="ti">⚙️</span>Settings</div>
@@ -604,7 +617,7 @@ body.dark .qbox{color:var(--ink);}
    Family Meal Planner — rebuild
    Single file. Data in localStorage. API key entered by user.
    ═══════════════════════════════════════════════════════════ */
-var VERSION = "45";
+var VERSION = "46";
 var STORE_KEY = "fmp2";
 var MODEL = "claude-sonnet-4-6";
 
@@ -895,7 +908,8 @@ function blankState(){
     plu:{},
     dayIdx:0, weekOffset:0, apiKey:"",
     shopFrom:"", shopTo:"",
-    theme:"pine", mode:"auto"
+    theme:"pine", mode:"auto",
+    manualInput:true
   };
 }
 var openSlots = new Set();
@@ -1150,7 +1164,20 @@ var VIEWS = ["plan","house","recipes","shop","settings"];
 var TITLES = {plan:["Meal Planner","Plan the week"], house:["Household","Who eats what"],
               recipes:["Recipes","Your saved dishes"], shop:["Shop","List and cupboard"],
               settings:["Settings","Preferences and backup"]};
+/* Build 46: Manual input. Off is a lighter app for reading the plan
+   and shopping. Screens are hidden with one class on the page, never
+   deleted, and no data changes when it is switched. */
+function lite(){ return S.manualInput === false; }
+function applyManualMode(){ document.body.classList.toggle("lite", lite()); }
+function setManualInput(on){
+  S.manualInput = !!on; save(); applyManualMode();
+  renderSettings();
+  toast(on ? "Manual input on \u2014 every screen is back"
+           : "Manual input off \u2014 editing screens hidden, nothing deleted");
+}
 function goTab(name){
+  applyManualMode();
+  if(lite() && name === "house") name = "plan";
   VIEWS.forEach(v => document.getElementById("v-"+v).hidden = (v !== name));
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.v === name));
   document.getElementById("top-title").textContent = TITLES[name][0];
@@ -1205,7 +1232,8 @@ function renderPlan(){
   var setup = document.getElementById("plan-setup"), main = document.getElementById("plan-main");
   if(!S.members.length){
     setup.hidden = false; main.hidden = true;
-    setup.innerHTML = "Add the people you cook for first.<br><br>" +
+    setup.innerHTML = lite() ? "Nobody in the household yet.<br><br>Turn Manual input on in Settings to add them." :
+      "Add the people you cook for first.<br><br>" +
       '<button class="btn" onclick="goTab(\'house\')">Set up household</button>';
     return;
   }
@@ -1273,7 +1301,7 @@ function slotBody(day, slot, cell, eating){
   var h = "";
   S.members.filter(m => slotsForMember(m.id).includes(slot)).forEach(m => {
     var mode = modeFor(day, cell, m);
-    h += '<div class="mode-row">'
+    h += '<div class="mode-row mo">'
        + '<div class="avatar" style="width:24px;height:24px;font-size:10px;background:' + m.colour + '">' + esc(initials(m.name)) + '</div>'
        + '<div class="who">' + esc(m.name) + '</div>'
        + '<select class="mode-sel" onchange="setMode(\'' + esc(day) + '\',\'' + esc(slot) + '\',\'' + m.id + '\',this.value)">'
@@ -1301,7 +1329,7 @@ function slotBody(day, slot, cell, eating){
     if(meta.length) h += '<div class="rmeta">' + meta.map(function(m){ return '<span>' + esc(m) + '</span>'; }).join("") + '</div>';
     if(it.looks) h += '<div class="sy" style="margin-top:8px"><b>On the plate:</b> ' + esc(it.looks) + '</div>';
     h += portionControlHtml(it, day, slot);
-    h += costChipHtml(dishCost(it, day, slot), dishPortions(it, day, slot));
+    if(!lite()) h += costChipHtml(dishCost(it, day, slot), dishPortions(it, day, slot));
     if(it.steps && it.steps.length){
       h += '<div class="sec-hd" style="margin-top:12px;margin-bottom:4px">Method</div>'
          + it.steps.map(function(s, i){
@@ -1310,23 +1338,30 @@ function slotBody(day, slot, cell, eating){
     }
     h += '<div class="ss">' + esc(it.source || "") + recipeLinkHtml(it) + '</div>'
        + '<div style="margin-top:9px;display:flex;gap:7px;flex-wrap:wrap">'
-       + '<button class="mini" onclick="event.stopPropagation();removeFromMeal(\'' + esc(day) + '\',\'' + esc(slot) + '\',\'' + it.itemId + '\')">Remove</button>'
+       + '<button class="mini mo" onclick="event.stopPropagation();removeFromMeal(\'' + esc(day) + '\',\'' + esc(slot) + '\',\'' + it.itemId + '\')">Remove</button>'
        + (it.recipeId
             ? '<button class="mini" onclick="event.stopPropagation();openSavedRecipe(\'' + esc(it.title).replace(/'/g, "\\'") + '\')">View recipe</button>'
-            : '<button class="mini" onclick="event.stopPropagation();keepAsRecipe(\'' + esc(day) + '\',\'' + esc(slot) + '\',false,\'' + it.itemId + '\')">Save to recipes</button>')
+            : '<button class="mini mo" onclick="event.stopPropagation();keepAsRecipe(\'' + esc(day) + '\',\'' + esc(slot) + '\',false,\'' + it.itemId + '\')">Save to recipes</button>')
        + (S.standards[stdKey(slot, it.title)]
-            ? '<button class="mini mut" onclick="event.stopPropagation();unmarkStd(\'' + esc(slot) + '\',\'' + esc(it.title) + '\')">★ Regular</button>'
-            : '<button class="mini" onclick="event.stopPropagation();markStd(\'' + esc(slot) + '\',\'' + esc(it.title) + '\',\'' + esc(day) + '\')">☆ Make regular</button>')
+            ? '<button class="mini mut mo" onclick="event.stopPropagation();unmarkStd(\'' + esc(slot) + '\',\'' + esc(it.title) + '\')">★ Regular</button>'
+            : '<button class="mini mo" onclick="event.stopPropagation();markStd(\'' + esc(slot) + '\',\'' + esc(it.title) + '\',\'' + esc(day) + '\')">☆ Make regular</button>')
        + '</div></div>';
   });
 
-  if(items.length > 1){
+  if(items.length > 1 && !lite()){
     var mc = mealCost(cell, day, slot);
     var lbl = costLabel(mc, eating.length);
     if(lbl){
       h += '<div class="card" style="margin-top:11px;background:var(--accent-soft)">'
         + '<b>Whole meal:</b> ' + esc(lbl) + '</div>';
     }
+  }
+
+  /* Build 46: with Manual input off the planner is read-only, apart
+     from the portion stepper above. */
+  if(lite()){
+    if(!items.length) h += '<div class="hint" style="margin-top:11px">Nothing planned for this meal yet.</div>';
+    return h;
   }
 
   /* Add another course, or a first one. */
@@ -1604,6 +1639,7 @@ function renderShopRange(){
     + '</div>';
 }
 function renderShop(){
+  if(lite() && shopView === "foods"){ setShopView("list", document.querySelector("#shop-tabs .chip")); return; }
   if(shopView === "cupboard"){ renderCupboard(); return; }
   if(shopView === "layout"){ renderLayout(); return; }
   if(shopView === "prices"){ renderPrices(); return; }
@@ -2543,7 +2579,7 @@ function openRecipe(id){
     + (r.aiWritten && !r.cooked
         ? '<div class="banner" style="margin-top:10px">Written by Claude, not yet cooked. Quantities and '
           + 'timings are a starting point — adjust as you go, then mark it tested.</div>'
-          + '<button class="btn ghost sm" onclick="markCooked(\'' + r.id + '\')">Mark as tested</button>'
+          + '<button class="btn ghost sm mo" onclick="markCooked(\'' + r.id + '\')">Mark as tested</button>'
         : "")
     + (meta.length ? '<div class="rmeta">' + meta.map(m => '<span>' + esc(m) + '</span>').join("") + '</div>' : "")
     + '<div style="margin-top:10px" class="hint">' + recipeLinkHtml(r).replace(/^ · /, "") + '</div>' 
@@ -2551,15 +2587,15 @@ function openRecipe(id){
 
     + ((planPick && planPick.rid === r.id)
         ? planPickerHtml(r)
-        : '<button class="btn wide" style="margin-bottom:11px" onclick="openPlanPicker(\'' + r.id + '\')">Add to the plan</button>')
-    + '<div class="sec-hd">Course</div><div class="card"><div class="chips">'
+        : '<button class="btn wide mo" style="margin-bottom:11px" onclick="openPlanPicker(\'' + r.id + '\')">Add to the plan</button>')
+    + '<div class="mo"><div class="sec-hd">Course</div><div class="card"><div class="chips">'
     + COURSES.map(function(cs){
         return '<div class="chip' + (courseOf(r) === cs ? " on" : "") + '"'
           + ' onclick="setCourse(\'' + r.id + '\',\'' + cs + '\')">' + cs + '</div>'; }).join("")
     + '</div><div class="hint" style="margin-top:7px">'
     + (r.course ? "Set by you." : "Guessed from the recipe — tap to correct.")
     + ' Sides, starters and desserts can be added alongside a main.</div></div>'
-    + '<div class="sec-hd">Good for</div><div class="card">' + slotChipsHtml(r) + '</div>'
+    + '<div class="sec-hd">Good for</div><div class="card">' + slotChipsHtml(r) + '</div></div>'
     + '<div class="sec-hd">Ingredients</div><div class="card">'
     + ((r.ingredients || []).length
         ? (r.ingredients || []).map(function(g, i){ var l = ingDisplay(g);
@@ -2573,27 +2609,27 @@ function openRecipe(id){
               + (open ? ingEditorHtml(r, i) : ""); }).join("")
         : '<div class="hint">None recorded.</div>')
     + '</div>'
-    + '<button class="btn wide ghost sm" onclick="addIngredientRow(\'' + r.id + '\')">+ Add an ingredient</button>'
-    + '<button class="btn wide ghost sm" onclick="recipeToShop(\'' + r.id + '\')">Add ingredients to shopping list</button>'
+    + '<button class="btn wide ghost sm mo" onclick="addIngredientRow(\'' + r.id + '\')">+ Add an ingredient</button>'
+    + '<button class="btn wide ghost sm mo" onclick="recipeToShop(\'' + r.id + '\')">Add ingredients to shopping list</button>'
 
     + '<div class="sec-hd">Method</div><div class="card">'
     + ((r.steps || []).length
         ? r.steps.map(function(s,i){
             return '<div class="step"><div class="no">' + (i+1) + '</div><div class="tx">' + esc(s) + '</div></div>'; }).join("")
-        : '<div class="hint">No method recorded — tap Edit to add one.</div>')
+        : '<div class="hint">No method recorded' + (lite() ? '.' : ' — tap Edit to add one.') + '</div>')
     + '</div>'
     + (r.notes ? '<div class="sec-hd">Notes</div><div class="card"><div class="hint">' + esc(r.notes) + '</div></div>' : "")
 
-    + '<div class="row" style="margin-top:14px">'
+    + '<div class="row mo" style="margin-top:14px">'
     + '<button class="btn ghost" onclick="editRecipe(\'' + r.id + '\')">Edit</button>'
     + '<button class="btn ghost" onclick="document.getElementById(\'rphoto-in\').click()">'
     + (r.photo ? "Change photo" : "Add photo") + '</button></div>'
     + '<input type="file" id="rphoto-in" accept="image/*" hidden onchange="setRecipePhoto(event)">'
     + ((r.hasPhoto || r.photo) && (r.needsRead || !(r.steps || []).length)
-        ? '<button class="btn wide sm" style="margin-top:9px" onclick="rereadRecipe(\'' + r.id + '\')">Read this page with Claude</button>'
+        ? '<button class="btn wide sm mo" style="margin-top:9px" onclick="rereadRecipe(\'' + r.id + '\')">Read this page with Claude</button>'
         : "")
-    + ((r.hasPhoto || r.photo) ? '<button class="btn wide ghost sm" style="margin-top:9px" onclick="removePhoto(\'' + r.id + '\')">Remove photo</button>' : "")
-    + '<button class="btn wide danger" style="margin-top:9px" onclick="delRecipe(\'' + r.id + '\')">Delete recipe</button>';
+    + ((r.hasPhoto || r.photo) ? '<button class="btn wide ghost sm mo" style="margin-top:9px" onclick="removePhoto(\'' + r.id + '\')">Remove photo</button>' : "")
+    + '<button class="btn wide danger mo" style="margin-top:9px" onclick="delRecipe(\'' + r.id + '\')">Delete recipe</button>';
   hydratePhotos(el, false);
   document.querySelector(".view:not([hidden])").scrollTop = 0;
 }
@@ -3256,6 +3292,15 @@ function toggleIngEditor(rid, idx){
 function ingEditorHtml(r, idx){
   var g = ingDisplay(r.ingredients[idx]);
   var opts = swapsFor(g.n);
+  /* Build 46: Manual input off shows the swaps, read-only. */
+  if(lite()){
+    return '<div class="card" style="margin:6px 0 10px;background:var(--accent-soft)">'
+      + (opts.length
+          ? '<label class="fld" style="margin-top:0">Could swap for</label><div class="chips">'
+            + opts.map(function(o){ return '<div class="chip">' + esc(o) + '</div>'; }).join("") + '</div>'
+          : '<div class="hint">No stock swaps for this one.</div>')
+      + '<div class="hint" style="margin-top:9px">Turn Manual input on in Settings to change this ingredient.</div></div>';
+  }
   return '<div class="card" style="margin:6px 0 10px;background:var(--accent-soft)">'
     + '<label class="fld">Amount and ingredient</label>'
     + '<div class="row tight">'
@@ -5448,6 +5493,12 @@ function renderSettings(){
     ? "Key saved on this device."
     : "No key yet — the planner works without one, but Claude suggestions and cookbook scanning won't.";
   document.getElementById("ver").textContent = "Build " + VERSION;
+  [].forEach.call(document.getElementById("manual-seg").children, function(b){
+    b.className = "seg-b" + (b.getAttribute("data-v") === (lite() ? "off" : "on") ? " on" : "");
+  });
+  document.getElementById("manual-hint").textContent = lite()
+    ? "Off: Household, Foods, aisle editing and plan editing are hidden, not deleted. Turn on to bring them back."
+    : "On: every screen shows. Turn off for a lighter app for reading the plan and shopping \u2014 nothing is deleted.";
 }
 function applySettings(){
   S.weekStart = document.getElementById("set-weekstart").value;

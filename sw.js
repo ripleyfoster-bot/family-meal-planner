@@ -1,4 +1,4 @@
-const CACHE = 'fmp-v45';
+const CACHE = 'fmp-v46';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./','./index.html'])).then(() => self.skipWaiting()));
 });
